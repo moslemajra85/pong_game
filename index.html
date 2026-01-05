@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>NEON PONG '96 — Player vs CPU</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+
+    <style>
+      :root {
+        --bg: #05060a;
+        --neon: #7df9ff;
+        --neon2: #ff4fd8;
+        --amber: #ffcc66;
+        --text: #cfe8ff;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+      }
+
+      body {
+        margin: 0;
+        background: radial-gradient(
+          1000px 600px at 50% 20%,
+          #0a1030,
+          #020308 70%
+        );
+        color: var(--text);
+        font-family: ui-monospace, monospace;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+      }
+
+      /* CRT EFFECT */
+      body::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background: repeating-linear-gradient(
+          to bottom,
+          rgba(255, 255, 255, 0.04) 0,
+          rgba(255, 255, 255, 0.02) 1px,
+          transparent 3px
+        );
+        opacity: 0.6;
+      }
+      body::after {
+        content: "";
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(
+          800px 500px at 50% 40%,
+          rgba(255, 255, 255, 0.12),
+          rgba(0, 0, 0, 0.4)
+        );
+      }
+
+      /* CONTAINER */
+      .wrap {
+        width: min(980px, 96vw);
+        padding: 14px;
+        border-radius: 16px;
+        border: 2px solid rgba(125, 249, 255, 0.3);
+        background: rgba(5, 8, 14, 0.75);
+        box-shadow: 0 0 40px rgba(125, 249, 255, 0.25);
+      }
+
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        margin-bottom: 10px;
+      }
+      .title {
+        font-size: 18px;
+        letter-spacing: 2px;
+        color: var(--neon);
+        text-shadow: 0 0 12px rgba(125, 249, 255, 0.5);
+      }
+      .sub {
+        font-size: 12px;
+        opacity: 0.7;
+      }
+
+      .hud span {
+        margin-left: 10px;
+        font-size: 11px;
+      }
+
+      .stage {
+        position: relative;
+        border-radius: 12px;
+        overflow: hidden;
+        border: 1px solid rgba(125, 249, 255, 0.25);
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+
+      /* OVERLAY */
+      .overlay {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: rgba(0, 0, 0, 0.35);
+      }
+
+      .panel {
+        width: min(460px, 90%);
+        padding: 20px;
+        border-radius: 14px;
+        border: 1px solid rgba(125, 249, 255, 0.3);
+        background: rgba(6, 10, 18, 0.85);
+        text-align: center;
+      }
+      .panel h2 {
+        margin: 0 0 10px;
+        color: var(--neon2);
+        letter-spacing: 2px;
+      }
+      .panel p {
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .panel button {
+        margin: 10px 6px 0;
+        padding: 10px 16px;
+        border-radius: 10px;
+        border: 1px solid rgba(125, 249, 255, 0.3);
+        background: rgba(0, 0, 0, 0.3);
+        color: var(--text);
+        cursor: pointer;
+      }
+      .panel button:hover {
+        filter: brightness(1.15);
+      }
+
+      .hidden {
+        display: none;
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="wrap">
+      <header>
+        <div>
+          <div class="title">NEON PONG ’96</div>
+          <div class="sub">PLAYER vs CPU • Mid-90s Arcade Physics</div>
+        </div>
+        <div class="hud">
+          <span>MOVE: W / S</span>
+          <span>SERVE: SPACE</span>
+          <span>EXIT: ESC</span>
+        </div>
+      </header>
+
+      <div class="stage">
+        <canvas id="game" width="960" height="540"></canvas>
+
+        <div class="overlay" id="overlay">
+          <div class="panel">
+            <h2 id="menuTitle">INSERT COIN</h2>
+            <p id="menuText">
+              First to 7 wins.<br />
+              Move paddle on impact to add spin.<br />
+              Sweet-spot hits charge boost serve.
+            </p>
+            <button id="startBtn">START GAME</button>
+            <button id="exitBtn">EXIT</button>
+            <p style="font-size: 11px; opacity: 0.6; margin-top: 8px">
+              Click once to enable audio
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      /* ===================== SETUP ===================== */
+      const canvas = document.getElementById("game");
+      const ctx = canvas.getContext("2d");
+
+      const overlay = document.getElementById("overlay");
+      const startBtn = document.getElementById("startBtn");
+      const exitBtn = document.getElementById("exitBtn");
+
+      const W = canvas.width,
+        H = canvas.height;
+
+      /* ===================== AUDIO ===================== */
+      let audioOn = true,
+        audioUnlocked = false;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ac = AC ? new AC() : null;
+
+      function unlockAudio() {
+        if (!ac || audioUnlocked) return;
+        ac.resume();
+        audioUnlocked = true;
+      }
+      function beep(freq = 440, dur = 0.08, vol = 0.08) {
+        if (!ac || !audioOn || !audioUnlocked) return;
+        const o = ac.createOscillator(),
+          g = ac.createGain();
+        o.frequency.value = freq;
+        o.type = "square";
+        g.gain.value = vol;
+        o.connect(g);
+        g.connect(ac.destination);
+        o.start();
+        o.stop(ac.currentTime + dur);
+      }
+
+      /* ===================== GAME STATE ===================== */
+      const PADDLE_H = 110,
+        PADDLE_W = 16,
+        BALL_R = 10;
+      const WIN_SCORE = 7;
+
+      let running = false,
+        paused = false;
+
+      const p1 = { x: 40, y: H / 2 - PADDLE_H / 2, vy: 0, score: 0 };
+      const cpu = { x: W - 56, y: H / 2 - PADDLE_H / 2, vy: 0, score: 0 };
+
+      const ball = {
+        x: W / 2,
+        y: H / 2,
+        vx: 0,
+        vy: 0,
+        speed: 520,
+        spin: 0,
+        serving: true,
+        dir: 1,
+      };
+
+      const keys = new Set();
+      window.addEventListener("keydown", (e) => {
+        if (["w", "s", " "].includes(e.key.toLowerCase())) e.preventDefault();
+        keys.add(e.key.toLowerCase());
+      });
+      window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+
+      window.addEventListener("mousedown", unlockAudio);
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") exitGame();
+      });
+
+      /* ===================== FLOW ===================== */
+      function startGame() {
+        unlockAudio();
+        p1.score = cpu.score = 0;
+        resetRound(Math.random() < 0.5 ? -1 : 1);
+        running = true;
+        overlay.classList.add("hidden");
+      }
+      function exitGame() {
+        running = false;
+        overlay.classList.remove("hidden");
+      }
+      startBtn.onclick = startGame;
+      exitBtn.onclick = exitGame;
+
+      /* ===================== GAME LOGIC ===================== */
+      function resetRound(dir) {
+        p1.y = cpu.y = H / 2 - PADDLE_H / 2;
+        ball.x = W / 2;
+        ball.y = H / 2;
+        ball.vx = 0;
+        ball.vy = 0;
+        ball.speed = 520;
+        ball.spin = 0;
+        ball.serving = true;
+        ball.dir = dir;
+      }
+
+      function serve() {
+        ball.serving = false;
+        const a = ((Math.random() - 0.5) * Math.PI) / 4;
+        ball.vx = Math.cos(a) * ball.speed * ball.dir;
+        ball.vy = Math.sin(a) * ball.speed;
+        beep(220);
+      }
+
+      /* ===================== UPDATE ===================== */
+      function update(dt) {
+        if (!running) return;
+
+        /* PLAYER */
+        p1.vy = (keys.has("s") - keys.has("w")) * 640;
+        p1.y = Math.max(10, Math.min(H - PADDLE_H - 10, p1.y + p1.vy * dt));
+
+        /* CPU AI */
+        const target = ball.serving ? H / 2 : ball.y;
+        cpu.vy = Math.sign(target - (cpu.y + PADDLE_H / 2)) * 520;
+        cpu.y = Math.max(10, Math.min(H - PADDLE_H - 10, cpu.y + cpu.vy * dt));
+
+        if (ball.serving && keys.has(" ")) {
+          keys.delete(" ");
+          serve();
+        }
+
+        if (!ball.serving) {
+          ball.vy += ball.spin * 120 * dt;
+          ball.x += ball.vx * dt;
+          ball.y += ball.vy * dt;
+          ball.spin *= 0.99;
+        }
+
+        /* WALL */
+        if (ball.y < BALL_R || ball.y > H - BALL_R) {
+          ball.vy *= -1;
+          beep(800, 0.04, 0.05);
+        }
+
+        /* PADDLES */
+        hit(p1, -1);
+        hit(cpu, 1);
+
+        /* SCORE */
+        if (ball.x < -50) {
+          cpu.score++;
+          score(-1);
+        }
+        if (ball.x > W + 50) {
+          p1.score++;
+          score(1);
+        }
+      }
+
+      function hit(p, side) {
+        if (
+          ball.x > p.x - BALL_R &&
+          ball.x < p.x + PADDLE_W + BALL_R &&
+          ball.y > p.y &&
+          ball.y < p.y + PADDLE_H &&
+          Math.sign(ball.vx) === side
+        ) {
+          const offset = (ball.y - (p.y + PADDLE_H / 2)) / (PADDLE_H / 2);
+          const ang = (offset * Math.PI) / 3;
+          ball.speed = Math.min(960, ball.speed + 20);
+          ball.vx = Math.cos(ang) * ball.speed * -side;
+          ball.vy = Math.sin(ang) * ball.speed;
+          ball.spin += p.vy * 0.008;
+          beep(260);
+        }
+      }
+
+      function score(dir) {
+        beep(140, 0.12, 0.1);
+        if (p1.score >= WIN_SCORE || cpu.score >= WIN_SCORE) {
+          exitGame();
+        } else resetRound(dir);
+      }
+
+      /* ===================== DRAW ===================== */
+      function draw() {
+        ctx.clearRect(0, 0, W, H);
+
+        /* CENTER LINE */
+        ctx.fillStyle = "rgba(255,255,255,.3)";
+        for (let y = 10; y < H; y += 24) ctx.fillRect(W / 2 - 2, y, 4, 12);
+
+        drawPaddle(p1, "#7df9ff");
+        drawPaddle(cpu, "#ff4fd8");
+
+        ctx.fillStyle = "#ffcc66";
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y, BALL_R, 0, Math.PI * 2);
+        ctx.fill();
+
+        drawScore();
+      }
+
+      function drawPaddle(p, c) {
+        ctx.shadowColor = c;
+        ctx.shadowBlur = 16;
+        ctx.fillStyle = c;
+        ctx.fillRect(p.x, p.y, PADDLE_W, PADDLE_H);
+        ctx.shadowBlur = 0;
+      }
+
+      function drawScore() {
+        ctx.font = "32px monospace";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#7df9ff";
+        ctx.fillText(p1.score, W * 0.35, 20);
+        ctx.fillStyle = "#ff4fd8";
+        ctx.fillText(cpu.score, W * 0.65, 20);
+      }
+
+      /* ===================== LOOP ===================== */
+      let last = performance.now();
+      function loop(t) {
+        const dt = Math.min(0.033, (t - last) / 1000);
+        last = t;
+        update(dt);
+        draw();
+        requestAnimationFrame(loop);
+      }
+      requestAnimationFrame(loop);
+    </script>
+  </body>
+</html>
